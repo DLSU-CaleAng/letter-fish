@@ -78,7 +78,7 @@ export const CONFIG = {
     volume: { ambience: 0.4, music: 0.6, sfx: 0.8, scroll: 0.5 },
   },
 
-  fishImages: ["images/1.jpg", "images/5.jpg", "images/7.jpg", "images/10.jpg", "images/9.jpg", "image/13.jpg", "image/12.jpg", "image/14.jpg", "image/15.jpg", "image/17.jpg", "image/11.jpg", "image/23.jpg", ],
+  fishImages: ["images/5.jpg", "images/1.jpg", "images/7.jpg", "images/10.jpg", "images/9.jpg", "image/13.jpg", "image/12.jpg", "image/14.jpg", "image/15.jpg", "image/17.jpg", "image/11.jpg", "image/23.jpg", ],
   fish: {
     count: 12,
     shapes: ["round", "long", "angel", "compress"],
