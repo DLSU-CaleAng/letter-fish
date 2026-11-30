@@ -31,7 +31,7 @@ export const CONFIG = {
         "Happy monthsary again, lodz. Hereʼs to another month of learning about each other, laughing at our own jokes, and creating memories that weʼll hopefully look back on someday. I hope you know that no matter how many months pass, I will always find reasons to appreciate you. I still have so much to learn about you, so much to tell you, and so much love to give. If anything, I think thatʼs my favorite part about us, thereʼs always something new to discover, and I get to discover it with you. I love you endlessly, and Iʼm so soo happy that it's you. I hope that my scattered thoughts from the days Iʼve spent writing this letter, somehow makes sense, and all the stuff Iʼve probably repeated more than twice in this letter even though Iʼve reread this so many times. Always remember that you have someone who is genuinely, wholeheartedly rooting for you. Thatʼs me btw. Happy monthsary lodzz!!",
       ],
 
-      signature: "Always yours, Seannie",
+      signature: "forever yours, seannie",
       image: "images/4.jpg",
       imageRotate: 5,
     },
