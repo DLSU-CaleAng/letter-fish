@@ -79,7 +79,7 @@ export const CONFIG = {
   },
 
   fishImages: 
-  ["images/5.jpg", "images/1.jpg", "images/7.jpg", "images/10.jpg", "images/9.jpg", "image/13.jpg", "image/12.jpg", "image/14.jpg", "image/15.jpg", "image/17.jpg", "image/11.jpg", "image/23.jpg", ],
+  ["images/5.jpg", "images/1.jpg", "images/7.jpg", "images/10.jpg", "images/9.jpg", "images/13.jpg", "images/12.jpg", "images/14.jpg", "images/15.jpg", "images/17.jpg", "images/11.jpg", "images/23.jpg", ],
   fish: {
     count: 12,
     shapes: ["round", "long", "angel", "compress"],
