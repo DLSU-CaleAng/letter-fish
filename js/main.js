@@ -252,7 +252,7 @@ class App {
 
   frame(dt) {
     const L = this.letter, S = this.scroll, h = innerHeight, LY = CONFIG.layers;
-    if (this.envelope.state === "open" && L.state === "hidden" && L.mesh) L.begin(this.envelope.group.position, this.camera);
+    if (this.envelope.state === "open" && L.state === "hidden" && L.mesh) L.begin(this.envelope.getMouthPosition(), this.camera);
     const paused = this.photoOpen;
     const want = (this.aquarium.frontActive ? 0.5 : 1) * (this.holding ? CONFIG.scroll.holdWrite : 1);
     L.speedScale += (want - L.speedScale) * Math.min(1, dt * 4);

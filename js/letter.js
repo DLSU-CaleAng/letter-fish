@@ -10,6 +10,47 @@ const EASE = {
 };
 const ease = (name) => EASE[CONFIG.easing[name]] || EASE.smooth;
 const clamp = THREE.MathUtils.clamp;
+const MULTI_STYLE = Symbol("multi-canvas-style");
+
+function tiledContext(tiles) {
+  return new Proxy({}, {
+    get(_, key) {
+      if (key === "canvas") return tiles[0]?.canvas;
+      if (["createLinearGradient", "createRadialGradient", "createPattern"].includes(key)) {
+        return (...args) => {
+          const styles = tiles.map((tile) => tile.ctx[key](...args));
+          const multi = { [MULTI_STYLE]: styles };
+          if (typeof styles[0]?.addColorStop === "function") {
+            multi.addColorStop = (...stopArgs) => {
+              styles.forEach((style) => style.addColorStop(...stopArgs));
+              return multi;
+            };
+          }
+          return multi;
+        };
+      }
+      const first = tiles[0]?.ctx[key];
+      if (typeof first === "function") {
+        return (...args) => {
+          let result;
+          tiles.forEach((tile, i) => {
+            const value = tile.ctx[key](...args);
+            if (i === 0) result = value;
+          });
+          return result;
+        };
+      }
+      return first;
+    },
+    set(_, key, value) {
+      tiles.forEach((tile, i) => {
+        tile.ctx[key] = value && value[MULTI_STYLE] ? value[MULTI_STYLE][i] : value;
+      });
+      return true;
+    },
+  });
+}
+
 export const VIS_H = 2 * Math.tan(Math.PI / 8) * 3.5;
 
 const quillArt = (g) => {
@@ -38,25 +79,38 @@ const quillArt = (g) => {
 
 export class Envelope {
   constructor(sound) {
-    const E = CONFIG.envelope, mat = () => new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, alphaTest: 0.05 });
+    const E = CONFIG.envelope;
     this.sound = sound;
     this.state = "closed";
     this.t = 0;
     this.time = 0;
     this.group = new THREE.Group();
     this.group.position.z = 0.6;
-    this.bodyMat = mat();
-    this.flapMat = mat();
+    this.bodyMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, alphaTest: 0.05 });
+    this.flapFrontMat = new THREE.MeshBasicMaterial({ side: THREE.FrontSide, alphaTest: 0.05 });
+    this.flapBackMat = new THREE.MeshBasicMaterial({ side: THREE.BackSide, alphaTest: 0.05 });
     this.body = new THREE.Mesh(new THREE.PlaneGeometry(E.width, E.height), this.bodyMat);
     this.pivot = new THREE.Group();
     this.pivot.position.set(0, E.height / 2, 0.01);
-    const flap = new THREE.Mesh(new THREE.PlaneGeometry(E.width, E.height * 0.6), this.flapMat);
-    flap.position.y = -E.height * 0.3;
+
+    const flapGeo = new THREE.PlaneGeometry(E.width, E.height * 0.6);
+    this.flapGroup = new THREE.Group();
+    this.flapGroup.position.set(E.flapOffsetX || 0, E.flapOffsetY || 0, 0);
+    this.flapGroup.scale.setScalar(E.flapScale ?? 1);
+    this.flapFront = new THREE.Mesh(flapGeo, this.flapFrontMat);
+    this.flapBack = new THREE.Mesh(flapGeo.clone(), this.flapBackMat);
+    this.flapFront.position.set(E.flapFrontOffsetX ?? E.flapFrontImageOffsetX ?? 0, -E.height * 0.3 + (E.flapFrontOffsetY ?? E.flapFrontImageOffsetY ?? 0), 0);
+    this.flapBack.position.set(E.flapBackOffsetX ?? E.flapBackImageOffsetX ?? 0, -E.height * 0.3 + (E.flapBackOffsetY ?? E.flapBackImageOffsetY ?? 0), 0);
+    this.flapFront.scale.setScalar(Math.max(0.001, E.flapFrontScale ?? E.flapFrontImageScale ?? 1));
+    this.flapBack.scale.setScalar(Math.max(0.001, E.flapBackScale ?? E.flapBackImageScale ?? 1));
+
     const seal = new THREE.Mesh(new THREE.CircleGeometry(0.11, 20), new THREE.MeshBasicMaterial({ color: E.seal }));
     seal.position.set(0, -E.height * 0.5, 0.01);
-    this.pivot.add(flap, seal);
+    this.flapGroup.add(this.flapFront, this.flapBack, seal);
+    this.pivot.add(this.flapGroup);
     this.group.add(this.body, this.pivot);
   }
+
   async load() {
     const E = CONFIG.envelope;
     const fill = (g) => {
@@ -71,14 +125,31 @@ export class Envelope {
       g.lineTo(32, 64);
       g.fill();
     };
-    const [b, f] = await Promise.all([loadImageCanvas(E.bodyImage, 512, 0, fill), loadImageCanvas(E.flapImage, 512, 0, tri)]);
-    this.bodyMat.map = mkTex(b);
-    this.flapMat.map = mkTex(f);
-    this.bodyMat.needsUpdate = this.flapMat.needsUpdate = true;
+    const frontUrl = E.flapFrontImage || E.flapImage;
+    const backUrl = E.flapBackImage || E.flapImage || frontUrl;
+    const [body, front, back] = await Promise.all([
+      loadImageCanvas(E.bodyImage, 512, 0, fill),
+      loadImageCanvas(frontUrl, 1024, 0, tri),
+      loadImageCanvas(backUrl, 1024, 1, tri),
+    ]);
+    this.bodyMat.map = mkTex(body);
+    this.flapFrontMat.map = mkTex(front);
+    this.flapBackMat.map = mkTex(back);
+    this.flapBackMat.map.wrapT = THREE.RepeatWrapping;
+    this.flapBackMat.map.repeat.y = -1;
+    this.flapBackMat.map.offset.y = 1;
+    this.bodyMat.needsUpdate = this.flapFrontMat.needsUpdate = this.flapBackMat.needsUpdate = true;
   }
+
+  getMouthPosition() {
+    this.group.updateMatrixWorld(true);
+    return this.group.localToWorld(new THREE.Vector3(0, CONFIG.envelope.height * 0.5 - 0.06, -0.12));
+  }
+
   open() {
     if (this.state === "closed") this.state = "opening";
   }
+
   update(dt) {
     this.time += dt;
     this.group.rotation.z = Math.sin(this.time * 0.8) * 0.03;
@@ -269,24 +340,45 @@ export class Letter {
     this.H = Math.max(P.minPixelHeight, Math.ceil(y + H.margin));
     this.h = (P.width * this.H) / this.W;
     this.uni.uH.value = this.h;
-    const ps = Math.min(P.density, P.maxTextureHeight / this.H);
+    const ps = P.density;
     this.ps = ps;
-    this.canvas = Object.assign(document.createElement("canvas"), { width: Math.round(this.W * ps), height: Math.round(this.H * ps) });
-    this.ctx = this.canvas.getContext("2d");
-    this.ctx.scale(ps, ps);
+    const maxTileH = Math.max(128, Math.floor(P.maxTextureHeight / ps));
+    this.tiles = [];
+    for (let top = 0; top < this.H; top += maxTileH) {
+      const logicalH = Math.min(maxTileH, this.H - top);
+      const canvas = Object.assign(document.createElement("canvas"), {
+        width: Math.round(this.W * ps),
+        height: Math.max(1, Math.ceil(logicalH * ps)),
+      });
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(ps, 0, 0, ps, 0, -top * ps);
+      ctx.beginPath();
+      ctx.rect(0, top, this.W, logicalH);
+      ctx.clip();
+      this.tiles.push({ top, logicalH, canvas, ctx, texture: null, geometry: null, material: null, mesh: null, restY: null });
+    }
+    this.ctx = tiledContext(this.tiles);
     this.paintPaper(await loadImageCanvas(P.overlay, 512, 0, () => {}));
     this.inkImg = await loadImageCanvas(CONFIG.ink.overlay, 512, 0, () => {});
-    this.tex = mkTex(this.canvas);
-    this.uni.uMap.value = this.tex;
-    this.geo = new THREE.PlaneGeometry(P.width, this.h, 1, clamp(Math.round(this.h * 22), 48, 200));
-    this.restY = this.geo.attributes.position.array.filter((_, i) => i % 3 === 1);
-    this.mesh = new THREE.Mesh(
-      this.geo,
-      new THREE.ShaderMaterial({ uniforms: this.uni, vertexShader: PAPER_VS, fragmentShader: PAPER_FS, side: THREE.DoubleSide })
-    );
+
+    this.mesh = new THREE.Group();
     this.mesh.visible = false;
     this.mesh.frustumCulled = false;
     this.group.add(this.mesh);
+    const baseSegments = clamp(Math.round(this.h * 80), 96, 900);
+    for (const tile of this.tiles) {
+      tile.texture = mkTex(tile.canvas);
+      const tileWorldH = (tile.logicalH / this.H) * this.h;
+      const tileCenterY = this.h / 2 - ((tile.top + tile.logicalH / 2) / this.H) * this.h;
+      const segments = Math.max(1, Math.round(baseSegments * tile.logicalH / this.H));
+      tile.geometry = new THREE.PlaneGeometry(P.width, tileWorldH, 1, segments).translate(0, tileCenterY, 0);
+      tile.restY = tile.geometry.attributes.position.array.filter((_, i) => i % 3 === 1);
+      const uniforms = { ...this.uni, uMap: { value: tile.texture } };
+      tile.material = new THREE.ShaderMaterial({ uniforms, vertexShader: PAPER_VS, fragmentShader: PAPER_FS, side: THREE.DoubleSide });
+      tile.mesh = new THREE.Mesh(tile.geometry, tile.material);
+      tile.mesh.frustumCulled = false;
+      this.mesh.add(tile.mesh);
+    }
     this.setUnroll(0);
     const frame = await loadImageCanvas(CONFIG.stamp.frame, 256, 0, () => {});
     this.stamps = await Promise.all(Lt.stamps.map((cfg, i) => this.makeStamp(cfg, i, frame)));
@@ -364,13 +456,15 @@ export class Letter {
   }
 
   crisp() {
-    const t = new THREE.CanvasTexture(this.canvas);
-    t.generateMipmaps = true;
-    t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.anisotropy = this.aniso || 1;
-    this.uni.uMap.value = t;
-    this.tex.dispose();
-    this.tex = t;
+    for (const tile of this.tiles) {
+      const texture = new THREE.CanvasTexture(tile.canvas);
+      texture.generateMipmaps = true;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.anisotropy = this.aniso || 1;
+      tile.material.uniforms.uMap.value = texture;
+      tile.texture.dispose();
+      tile.texture = texture;
+    }
   }
 
   begin(from, camera) {
@@ -380,8 +474,13 @@ export class Letter {
     this.topY = VIS_H * 0.46;
     this.u0 = Math.min(1, (VIS_H * 0.9) / (this.h * this.fit));
     this.fullScroll = Math.max(0, this.h * this.fit - VIS_H * 0.9);
-    this.mesh.position.copy(from);
-    this.mesh.scale.setScalar(0.3);
+    this.emergeScale = Math.min(this.fit, P.emergeScale ?? 0.24);
+    this.emergeStartY = from.y;
+    this.emergeStartZ = from.z;
+    this.emergeEndZ = P.displayZ ?? 2.5;
+    this.mesh.position.set(from.x, from.y - this.h * this.emergeScale * 0.5, from.z);
+    this.mesh.scale.setScalar(this.emergeScale);
+    this.mesh.rotation.set(0, 0, 0);
     this.mesh.visible = true;
     this.lineY = this.topY;
     this.state = "slide";
@@ -422,19 +521,44 @@ export class Letter {
   }
 
   setUnroll(u) {
-    const h = this.h, r = CONFIG.paper.rollRadius, f = u * h, pos = this.geo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const s = h / 2 - this.restY[i];
-      let y = this.restY[i], z = 0;
-      if (s > f) {
-        const a = (s - f) / r;
-        y = h / 2 - f - r * Math.sin(a);
-        z = r * (1 - Math.cos(a)) + 0.003 * a;
+    const P = CONFIG.paper;
+    const h = this.h, f = u * h;
+    const core = Math.max(0.001, P.rollRadius || 0.07);
+    const maxRadius = Math.max(core, P.rollMaxRadius ?? 0.16);
+    const layer = Math.max(0.0001, P.rollLayerThickness ?? 0.003);
+    const pitch = layer / (Math.PI * 2);
+    const maxAngle = pitch > 0 ? (maxRadius - core) / pitch : 0;
+    const maxDistance = core * maxAngle + 0.5 * pitch * maxAngle * maxAngle;
+
+    for (const tile of this.tiles) {
+      const pos = tile.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const originalY = tile.restY[i];
+        const s = h / 2 - originalY;
+        let y = originalY, z = 0;
+
+        if (s > f) {
+          const distance = s - f;
+          let angle, radius;
+
+          if (distance <= maxDistance && pitch > 0) {
+            angle = (-core + Math.sqrt(core * core + 2 * pitch * distance)) / pitch;
+            radius = core + pitch * angle;
+          } else {
+            angle = maxAngle + (distance - maxDistance) / maxRadius;
+            radius = maxRadius;
+          }
+
+          const cappedTurns = Math.max(0, Math.floor((angle - maxAngle) / (Math.PI * 2)));
+          y = h / 2 - f + (radius - core) - radius * Math.sin(angle);
+          z = radius * (1 - Math.cos(angle)) + cappedTurns * 0.00012;
+        }
+
+        pos.setY(i, y);
+        pos.setZ(i, z);
       }
-      pos.setY(i, y);
-      pos.setZ(i, z);
+      pos.needsUpdate = true;
     }
-    pos.needsUpdate = true;
   }
 
   drawInk(it, f) {
@@ -606,7 +730,7 @@ export class Letter {
     }
     this.acc += dt;
     if (this.acc > CONFIG.paper.uploadEvery || !busy) {
-      this.tex.needsUpdate = true;
+      for (const tile of this.tiles) tile.texture.needsUpdate = true;
       this.acc = 0;
     }
     if (!busy) {
@@ -618,13 +742,23 @@ export class Letter {
 
   update(dt) {
     if (this.state === "hidden") return;
-    const P = CONFIG.paper, m = this.mesh, tY = this.topY - (this.h * this.fit) / 2;
+    const P = CONFIG.paper, m = this.mesh;
     if (this.state === "slide") {
       this.t = Math.min(1, this.t + dt / P.slideSeconds);
-      const k = ease("slide")(this.t);
-      m.position.set(this.from.x * (1 - k), this.from.y + (tY - this.from.y) * k, this.from.z + (2.5 - this.from.z) * k);
-      m.scale.setScalar(0.3 + (this.fit - 0.3) * k);
+      const t = this.t;
+      const k = ease("slide")(t);
+      const scale = this.emergeScale + (this.fit - this.emergeScale) * k;
+      const lift = Math.sin(Math.PI * t) * (P.pullLift ?? 0.035);
+      const sway = Math.sin(t * Math.PI * 2.5) * (1 - t) * (P.pullSway ?? 0.025);
+      const top = this.emergeStartY + (this.topY - this.emergeStartY) * k + lift + sway * 0.35;
+      const depthT = clamp((t - 0.22) / 0.78, 0, 1);
+      const depthK = ease("slide")(depthT);
+      const z = this.emergeStartZ + (this.emergeEndZ - this.emergeStartZ) * depthK;
+      m.position.set(this.from.x * (1 - k) + sway, top - this.h * scale * 0.5, z);
+      m.scale.setScalar(scale);
+      m.rotation.z = Math.sin(Math.PI * t) * (P.pullTilt ?? 0.015);
       if (this.t >= 1) {
+        m.rotation.z = 0;
         this.state = "unroll";
         this.t = 0;
       }
